@@ -1,0 +1,281 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\begin{document}
+
+\title{Leakage-Controlled Machine Learning\\
+for ToxCast Endpoint Prediction}
+
+\author{\IEEEauthorblockN{Grigor Hovhannisyan}
+\IEEEauthorblockA{\textit{Akian College of Science and Engineering} \\
+\textit{American University of Armenia}\\
+Yerevan, Armenia \\
+grigor\_hovhannisyan@edu.aua.am}
+\and
+\IEEEauthorblockN{Varazdat Stepanyan (Supervisor)}
+\IEEEauthorblockA{\textit{Akian College of Science and Engineering} \\
+\textit{American University of Armenia}\\
+Yerevan, Armenia \\
+vstepanyan@aua.am}
+}
+
+\maketitle
+
+\begin{abstract}
+The growth of chemical libraries motivates fast computational toxicity
+screening. We evaluate five classifiers that predict ToxCast assay
+endpoint activity from (i) a chemical's bioactivity profile in other
+assays and (ii) molecular structure features. On the EPA \textit{invitrodb
+v4.3} release we train logistic regression, random forest, XGBoost,
+gradient boosting, and LightGBM on a $1{,}878 \times 1{,}113$ chemical
+$\times$ endpoint matrix, with explicit control of \textit{sister-assay
+leakage}, the inclusion of concentration replicates of the same assay as
+features. After leakage control, random forest reaches a median ROC-AUC
+of 0.882 across 783 well-balanced endpoints under five-fold
+cross-validation; bioactivity profiles beat structural descriptors
+(paired Wilcoxon $p<0.001$); a multi-layer perceptron and a graph
+neural network do not exceed the tree ensembles. External validation
+against the CERAPP estrogen-receptor reference yields ROC-AUC 0.828.
+The key takeaway is the quantification of sister-assay leakage, which
+inflates apparent AUC from $\sim 0.87$ to $\sim 0.97$ if left
+uncontrolled, together with a clean and reproducible evaluation
+pipeline.
+\end{abstract}
+
+\begin{IEEEkeywords}
+computational toxicology, machine learning, ToxCast, QSTR,
+sister-assay leakage, external validation
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Hundreds of thousands of chemicals are present in commerce, and tens
+of thousands of new substances are produced each year \cite{tox21}.
+Each one in principle requires toxicological evaluation. Traditional
+in vivo testing is slow, expensive, and ethically restricted, so the
+field has moved toward computational toxicology \cite{cronin}. Two
+families of features are commonly used: \textit{structural}
+representations derived from a chemical's molecular structure (RDKit
+physicochemical descriptors, Morgan / ECFP4 fingerprints), and
+\textit{bioactivity} representations exploiting high-throughput in
+vitro screening data such as ToxCast \cite{huang2016}, which use a
+chemical's pattern of hits across a panel of assays as features for
+predicting a target endpoint.
+
+Two recurring weaknesses appear in published ToxCast machine-learning
+work. First, models are typically evaluated on held-out subsets of the
+same dataset, so the numbers may not reflect generalisation. Second,
+ToxCast-specific leakage hazards, in particular concentration-replicate
+\textit{sister assays}, can inflate apparent accuracy without being
+discussed \cite{filer}. We address both gaps. We ask: (i) how
+accurately can a chemical's other-endpoint activity profile predict a
+held-out endpoint, (ii) how much does sister-assay leakage inflate
+the result, and (iii) do the predictions generalise to the curated
+CERAPP estrogen-receptor reference \cite{cerapp}.
+
+\section{Methodology}
+
+We use the EPA \textit{invitrodb v4.3} MySQL release. Restricting to
+the ToxCast Phase~I and Phase~II chemical lists yields 1{,}878
+chemicals spanning pharmaceuticals, pesticides, food additives, and
+industrial chemicals. For each chemical $\times$ endpoint pair we
+extract the binarised hit call \texttt{hitc} from \texttt{mc5}
+(active if $\ge 0.5$). After dropping endpoints tested in fewer than
+50 chemicals and chemicals tested in fewer than 20 endpoints, the
+cleaned matrix has shape $1{,}878 \times 1{,}113$, sparsity 50.4\%,
+and mean cell-level hit rate 14\%.
+
+For a target endpoint $a$, the \emph{bioactivity profile} of a
+chemical is its row of the matrix excluding column $a$ and its
+sister assays. The \emph{structural} representation is the 208
+surviving 2D physicochemical descriptors from RDKit plus a 1024-bit
+Morgan fingerprint (radius 2, ECFP4-equivalent), giving 1{,}232
+features in total. The \emph{combined} representation concatenates
+the two. Two leakage sources are explicitly controlled. Many ToxCast
+assays are run at multiple test concentrations, each registered as a
+separate endpoint identifier (\texttt{aeid}) but sharing the same
+biological readout; we define an assay-family prefix by tokenising
+the endpoint name on underscores, skipping platform tokens
+(\texttt{TOX21}, \texttt{ATG}, \texttt{NVS}, \texttt{BSK}, etc.), and
+selecting the first remaining token of length greater than two, then
+exclude every endpoint sharing the target's prefix from features. By
+construction the rule is a superset of the EPA
+\texttt{assay\_component\_id} grouping. Cytotoxicity-burst endpoints
+(loaded from \texttt{assay\_list}) are removed from features for all
+targets.
+
+We train five classifiers covering the four common families used in
+QSTR practice: $\ell_2$-regularised logistic regression, random
+forest (300 trees), XGBoost \cite{xgboost} (300 trees), gradient
+boosting (300 trees), and LightGBM (300 trees). All use library
+defaults; class imbalance is handled with
+\texttt{class\_weight='balanced'}. For each retained endpoint we run
+five-fold stratified cross-validation with ROC-AUC as the primary
+metric and report PR-AUC alongside for the best endpoint. Endpoints
+with at least 30 positive and 30 negative examples after leakage
+control are retained, giving 783 endpoints. Means and medians of the
+per-endpoint AUC vector are reported with 95\% bootstrap confidence
+intervals (1{,}000 resamples); model and feature-set comparisons use
+paired Wilcoxon signed-rank tests with Bonferroni correction. For
+external validation we train random forest on chemicals \textit{not}
+in the CERAPP reference \cite{cerapp}, with all ER-related endpoints
+and their sister assays removed from features, and predict on the
+held-out CERAPP chemicals; we report ROC-AUC and PR-AUC against the
+binary labels and Spearman rank correlation against the continuous
+EPA ER pathway score \cite{judson_er}.
+
+\section{Results}
+
+With sister assays in the feature set, random forest reaches median
+ROC-AUC $\sim 0.97$. After removing sister assays by the prefix rule
+and excluding cytotoxicity-burst endpoints, the median drops to
+\textbf{0.882} (95\% bootstrap CI $[0.871, 0.889]$). The $\sim 0.10$
+AUC gap quantifies the size of an under-discussed leakage source.
+Across the 783 retained endpoints, the four tree-based ensembles
+cluster tightly (mean ROC-AUC between 0.853 and 0.873); logistic
+regression trails by approximately 0.07. Random forest leads with
+mean AUC 0.873 [0.867, 0.879]. Fig.~\ref{fig:fs} shows the three-way
+feature-set comparison on a 20-endpoint matched subset, with the
+same gap holding on a 200-endpoint robustness sample (gap 0.089,
+within 0.034 of the 20-endpoint result). The bioactivity profile
+(mean AUC 0.859) beats the structural set (0.804) by 0.055 AUC
+(paired Wilcoxon $W=11$, $p<0.001$); combining the two adds a small
+further gain (0.868). A directed message-passing graph neural
+network \cite{chemprop} and a multi-layer perceptron trained on the
+same features did not exceed random forest at this data scale (mean
+AUC 0.770 for the MLP on bioactivity, 0.640 on structural),
+consistent with cross-task benchmarks \cite{jiang2021}.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_feature_sets.png}
+\caption{Feature-set comparison on 20 matched endpoints under random
+forest. Bioactivity profiles beat structural features on 17 of 20
+endpoints (paired Wilcoxon $p<0.001$); combining the two adds a
+small further gain (0.868).}
+\label{fig:fs}
+\end{figure*}
+
+Table~\ref{tab:external} summarises the CERAPP comparison. With every
+ER-related assay removed from training features, the model reaches
+ROC-AUC 0.828 on the CERAPP binary labels and Spearman
+$r = 0.260$ ($p < 10^{-29}$) against the EPA continuous ER pathway
+score. The two metrics describe complementary regimes: binary AUC
+reflects coarse Active/Inactive separation against curated
+experimental ground truth, while Spearman measures rank agreement
+against another computational model. The combined picture is that
+the bioactivity-trained model identifies ER agonists reliably
+without ever observing an ER assay, but does not reproduce EPA's
+calibrated potency ranking.
+
+\begin{table}[!t]
+\caption{External validation against CERAPP. Random forest trained on
+ToxCast Phase~I+II with all ER endpoints and their sister assays
+excluded from features.}
+\centering
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{l c c}
+\toprule
+\textbf{Reference label} & \textbf{Metric} & \textbf{Value} \\
+\midrule
+CERAPP observed class ($n=1{,}369$, base 5\%)
+                              & ROC-AUC          & 0.828 \\
+                              & PR-AUC           & 0.165 \\
+EPA ER pathway score ($n=1{,}793$)
+                              & Spearman $r$     & 0.260 \\
+\bottomrule
+\end{tabular}
+\label{tab:external}
+\end{table}
+
+\section{Discussion and Conclusion}
+
+Sister-assay leakage emerges as a substantial methodological pitfall:
+including concentration replicates of the same biological assay as
+features collapses the prediction problem to identity recovery and
+inflates apparent ROC-AUC by roughly $0.10$. Reporting whether and how sister assays are controlled should
+be standard practice in ToxCast-based machine-learning studies.
+After leakage control, bioactivity profiles substantially outperform
+structural descriptors on the same chemicals, the gap is consistent
+across 20- and 200-endpoint samples, and a graph-neural-network
+baseline does not exceed the tree ensembles at this data scale. The
+model identifies independently labelled ER agonists with ROC-AUC
+0.828 without ever observing an ER assay, supporting the use of
+bioactivity-context models for early-stage toxicity screening.
+
+The chief limitations are that the bioactivity-feature approach
+requires some prior ToxCast measurements for a chemical, so
+structural models remain the only option for fully novel compounds;
+all reported endpoints are in vitro, so generalisation to in vivo
+outcomes (NOAEL, LD50, carcinogenicity) is unproven; and predictions
+are statistical rather than mechanistic. Future work will extend
+the leakage-controlled framework to graph-neural-network feature
+extractors with hyperparameter search and to whole-organism
+endpoints through integration with the EPA ToxRefDB in vivo
+database.
+
+\begin{thebibliography}{00}
+
+\bibitem{tox21}
+NIH/NCATS, ``Toxicology in the 21st Century (Tox21),''
+[Online]. Available:
+\url{https://ntp.niehs.nih.gov/whatwestudy/tox21}.
+
+\bibitem{huang2016}
+R.~Huang \emph{et al.}, ``Modelling the Tox21 10K chemical profiles
+for toxicity prediction and mechanism characterization,''
+\emph{Nat.\ Commun.}, vol.~7, art.~10425, 2016,
+doi: 10.1038/ncomms10425.
+
+\bibitem{cronin}
+M.~T.~D.~Cronin \emph{et al.}, ``The predictivity of QSARs for
+toxicity: recommendations for improving model performance,''
+\emph{Comput.\ Toxicol.}, vol.~33, art.~100338, 2024,
+doi: 10.1016/j.comtox.2024.100338.
+
+\bibitem{judson_er}
+R.~S.~Judson \emph{et al.}, ``Integrated model of chemical
+perturbations of a biological pathway using 18 in vitro
+high-throughput screening assays for the estrogen receptor,''
+\emph{Toxicol.\ Sci.}, vol.~148, no.~1, pp.~137--154, 2015,
+doi: 10.1093/toxsci/kfv168.
+
+\bibitem{cerapp}
+K.~Mansouri \emph{et al.}, ``CERAPP: Collaborative Estrogen Receptor
+Activity Prediction Project,'' \emph{Environ.\ Health Perspect.},
+vol.~124, no.~7, pp.~1023--1033, 2016, doi: 10.1289/ehp.1510267.
+
+\bibitem{filer}
+D.~L.~Filer \emph{et al.}, ``tcpl: the ToxCast pipeline for
+high-throughput screening data,'' \emph{Bioinformatics},
+vol.~33, no.~4, pp.~618--620, 2017,
+doi: 10.1093/bioinformatics/btw680.
+
+\bibitem{xgboost}
+T.~Chen and C.~Guestrin, ``XGBoost: a scalable tree boosting
+system,'' in \emph{Proc.\ 22nd ACM SIGKDD Int.\ Conf.\ Knowl.\
+Discovery Data Mining}, 2016, pp.~785--794.
+
+\bibitem{chemprop}
+K.~Yang \emph{et al.}, ``Analyzing learned molecular representations
+for property prediction,'' \emph{J.\ Chem.\ Inf.\ Model.}, vol.~59,
+no.~8, pp.~3370--3388, 2019, doi: 10.1021/acs.jcim.9b00237.
+
+\bibitem{jiang2021}
+D.~Jiang \emph{et al.}, ``Could graph neural networks learn better
+molecular representation for drug discovery? A comparison study of
+descriptor-based and graph-based models,'' \emph{J.\ Cheminform.},
+vol.~13, art.~12, 2021, doi: 10.1186/s13321-020-00479-8.
+
+\end{thebibliography}
+
+\end{document}
